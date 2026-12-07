@@ -48,7 +48,7 @@ export default function SensorMatrix({ sensors, rows, cols, onSelectionChange, o
   const [showSizeEditor, setShowSizeEditor] = useState(false);
   const [editRows, setEditRows] = useState(rows);
   const [editCols, setEditCols] = useState(cols);
-  const [displayMode, setDisplayMode] = useState<'index' | 'value' | 'both' | 'off'>('index');
+  const [displayMode, setDisplayMode] = useState<'index' | 'value' | 'off'>('index');
   const [tooltip, setTooltip] = useState<TooltipState>({ visible: false, x: 0, y: 0, sensor: null });
   const [zoom, setZoom] = useState<ZoomState>({ active: false, centerRow: 0, centerCol: 0, radius: 3 });
   const containerRef = useRef<HTMLDivElement>(null);
@@ -292,10 +292,6 @@ export default function SensorMatrix({ sensors, rows, cols, onSelectionChange, o
 
   // 自适应格子尺寸的固定开销常量
   const maxDim = Math.max(rows, cols);
-  // 高密度矩阵（行/列超过 16）默认同时显示序号和数值
-  useEffect(() => {
-    if (maxDim > 16) setDisplayMode(prev => prev === 'index' ? 'both' : prev);
-  }, [maxDim]);
   const GAP = 1;
   const PAD = 16;        // 容器 p-2 左右内边距
   const rowLabelW = Math.max(20, String(rows).length * 8 + 8);
@@ -321,11 +317,15 @@ export default function SensorMatrix({ sensors, rows, cols, onSelectionChange, o
 
   // 面板常驻（不随选中状态出现/消失），否则矩阵会因可用宽度变化而左右跳动
   const isDenseMatrix = maxDim > 16;
-  // 同时显示序号+数值时格子较大，允许卡片按内容增高（页面滚动承载），矩阵内部始终不滚动
-  const denseGrow = isDenseMatrix && displayMode === 'both';
   const showSidePanel = fitBox.w > 0;
-  const sidePanelW = showSidePanel && !denseGrow
-    ? Math.min(isDenseMatrix && displayMode !== 'off' ? 220 : 300, Math.max(150, Math.floor(leftoverW)))
+  const desiredSidePanelW = isDenseMatrix && displayMode !== 'off' ? 220 : 300;
+  // 侧栏宽度按可用空间决定：16×16 沿用原逻辑（常驻 150–300px，行为不变）；
+  // 高密度矩阵若剩余空间不足 150px（如重复性页 280px 侧栏里的 32×32），让位给矩阵，
+  // 避免矩阵内部出现横向滚动，格子过小时自动回退纯色。
+  const sidePanelW = showSidePanel
+    ? (isDenseMatrix && leftoverW < 150
+        ? 0
+        : Math.min(desiredSidePanelW, Math.max(150, Math.floor(leftoverW))))
     : 0;
 
   const availW = fitBox.w > 0
@@ -339,10 +339,8 @@ export default function SensorMatrix({ sensors, rows, cols, onSelectionChange, o
 
 
   const showAxisLabels = showLabels && dotSize >= 7;
-  // 32×32 / 20×14 等高密度矩阵格子更大，达到 11px 即可显示序号和数值；16×16 仍在 11px 以上显示
+  // 32×32 / 20×14 等高密度矩阵与 16×16 一致：达到 11px 即显示序号或数值（单行）
   const showLabelInDot = displayMode !== 'off' && dotSize >= 11;
-  // 格子太小时（如重复性页窄侧栏）不强行两行，退回单行序号，避免裁切或内部滚动
-  const showBothInDot = denseGrow && dotSize >= 11;
 
   // 缓存颜色计算结果
   const colorCache = useMemo(() => {
@@ -431,45 +429,42 @@ export default function SensorMatrix({ sensors, rows, cols, onSelectionChange, o
             </span>
           </div>
         )}
-        {/* 主矩阵：显示数组位序或ADC数值 */}
-        {!isZoomView && showIdx && showBothInDot && (
-          <div className="flex flex-col items-center justify-center w-full" style={{ lineHeight: 1, gap: '1px', padding: '1px 0' }}>
+        {/* 主矩阵：显示数组位序或ADC数值（单行） */}
+        {!isZoomView && showIdx && (() => {
+          const text = displayMode === 'value' ? String(adcVal) : String(arrayIdx);
+          const color = sensor.selected ? 'var(--jk-ok)' : adcVal > 127 ? 'var(--jk-s1)' : 'var(--jk-text-body)';
+          if (isDenseMatrix) {
+            // 单行放不下（如重复性页 280px 侧栏里的 32×32）就回退纯色，不加内部滚动。
+            // 4 位序号在 ~14px 格子里需要略小于 5px，才允许下限到 4px；3 位 ADC 仍能到 6~7px。
+            const unit = text.length * 0.62;
+            if (size - 2 < unit * 4) return null;
+            const fontPx = Math.max(4, Math.min(7, Math.floor(((size - 2) / unit) * 2) / 2));
+            return (
+              <span style={{
+                fontSize: `${fontPx}px`,
+                color,
+                fontFamily: "'IBM Plex Mono', monospace",
+                fontWeight: 600,
+                lineHeight: 1,
+                whiteSpace: 'nowrap',
+              }}>
+                {text}
+              </span>
+            );
+          }
+          return (
             <span style={{
-              fontSize: size >= 24 ? '7px' : size >= 20 ? '6px' : size >= 14 ? '5px' : '4px',
-              color: sensor.selected ? 'var(--jk-ok)' : 'var(--jk-text-mid)',
+              fontSize: size > 16 ? '7px' : '5px',
+              color,
               fontFamily: "'IBM Plex Mono', monospace",
               fontWeight: 600,
               lineHeight: 1,
               whiteSpace: 'nowrap',
-              letterSpacing: '-0.3px',
             }}>
-              {arrayIdx}
+              {text}
             </span>
-            <span style={{
-              fontSize: size >= 24 ? '8px' : size >= 20 ? '7px' : size >= 14 ? '5px' : '4px',
-              color: sensor.selected ? 'var(--jk-ok)' : adcVal > 127 ? 'var(--jk-s1)' : 'var(--jk-text-body)',
-              fontFamily: "'IBM Plex Mono', monospace",
-              fontWeight: 700,
-              lineHeight: 1,
-              whiteSpace: 'nowrap',
-              letterSpacing: '-0.3px',
-            }}>
-              {adcVal}
-            </span>
-          </div>
-        )}
-        {!isZoomView && showIdx && !showBothInDot && (
-          <span style={{
-            fontSize: isDenseMatrix ? (size >= 18 ? '7px' : '5px') : (size > 16 ? '7px' : '5px'),
-            color: sensor.selected ? 'var(--jk-ok)' : adcVal > 127 ? 'var(--jk-s1)' : 'var(--jk-text-body)',
-            fontFamily: "'IBM Plex Mono', monospace",
-            fontWeight: 600,
-            lineHeight: 1,
-            whiteSpace: 'nowrap',
-          }}>
-            {displayMode === 'value' ? adcVal : (isDenseMatrix ? `#${arrayIdx}` : arrayIdx)}
-          </span>
-        )}
+          );
+        })()}
       </div>
     );
   };
@@ -521,7 +516,7 @@ export default function SensorMatrix({ sensors, rows, cols, onSelectionChange, o
   );
 
   return (
-    <div className={`flex flex-col gap-2 ${denseGrow ? '' : 'h-full min-h-0'}`}>
+    <div className="flex flex-col gap-2 h-full min-h-0">
       {/* 标题栏 */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -581,11 +576,7 @@ export default function SensorMatrix({ sensors, rows, cols, onSelectionChange, o
           )}
         </div>
         <button
-          onClick={() => setDisplayMode(prev => {
-            if (maxDim > 16) return prev === 'both' ? 'index' : prev === 'index' ? 'value' : prev === 'value' ? 'off' : 'both';
-            const p = prev === 'both' ? 'index' : prev;
-            return p === 'index' ? 'value' : p === 'value' ? 'off' : 'index';
-          })}
+          onClick={() => setDisplayMode(prev => prev === 'index' ? 'value' : prev === 'value' ? 'off' : 'index')}
           className="text-xs font-mono px-1.5 py-0.5 rounded transition-colors"
           style={{
             background: displayMode !== 'off' ? 'color-mix(in srgb, var(--jk-accent) 12%, transparent)' : 'transparent',
@@ -593,9 +584,9 @@ export default function SensorMatrix({ sensors, rows, cols, onSelectionChange, o
             fontSize: '9px',
             border: `1px solid ${displayMode !== 'off' ? 'color-mix(in srgb, var(--jk-accent) 30%, transparent)' : 'var(--jk-line-1)'}`,
           }}
-          title={maxDim > 16 ? '切换显示: 序号+数值 / 序号 / 数值 / 关闭' : '切换显示: 序号 / 数值 / 关闭'}
+          title="切换显示: 序号 / 数值 / 关闭"
         >
-          {displayMode === 'both' ? (maxDim > 16 ? '#序号+数值' : '#序号') : displayMode === 'index' ? '#序号' : displayMode === 'value' ? '#数值' : '#关闭'}
+          {displayMode === 'index' ? '#序号' : displayMode === 'value' ? '#数值' : '#关闭'}
         </button>
       </div>
 
@@ -667,9 +658,7 @@ export default function SensorMatrix({ sensors, rows, cols, onSelectionChange, o
       <div
         ref={containerRef}
         data-jk-matrix-area="1"
-        className={denseGrow
-          ? 'relative p-2 rounded flex flex-row items-start justify-center gap-2 overflow-hidden'
-          : 'relative p-2 rounded flex-1 min-h-0 overflow-hidden flex flex-row items-start justify-center gap-2'}
+        className="relative p-2 rounded flex-1 min-h-0 overflow-hidden flex flex-row items-start justify-center gap-2"
         style={{
           background: 'var(--jk-sunken)',
           border: '1px solid var(--jk-line-1)',
@@ -747,7 +736,7 @@ export default function SensorMatrix({ sensors, rows, cols, onSelectionChange, o
         })()}
 
         {/* 网格列（矩阵本体 + 图例） */}
-        <div ref={gridColRef} className={denseGrow ? 'flex-1 min-w-max flex flex-col items-center justify-center' : 'flex-1 min-w-0 flex flex-col items-center justify-center min-h-0'}>
+        <div ref={gridColRef} className="flex-1 min-w-0 flex flex-col items-center justify-center min-h-0">
 
         {/* 列标签 */}
         {showAxisLabels && (
@@ -806,7 +795,7 @@ export default function SensorMatrix({ sensors, rows, cols, onSelectionChange, o
 
         {/* 右侧：已选点位面板 —— 在流内占位（宽度预留，矩阵不会因选中状态而移动），
             高度锁定为矩阵网格的实际高度，因此面板内容的多少不会把容器撑高 */}
-        {showSidePanel && !denseGrow && (
+        {showSidePanel && sidePanelW > 0 && (
           <div
             className="flex-shrink-0 flex flex-col min-h-0"
             style={{ width: `${sidePanelW}px`, height: gridH > 0 ? `${gridH}px` : undefined, overflow: 'hidden' }}
